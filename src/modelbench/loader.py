@@ -139,7 +139,12 @@ class ModelLoader:
 
         if self.model_format == ModelFormat.GGUF:
             return self._load_gguf()
-        return self._load_huggingface()
+        elif self.model_format == ModelFormat.GPTQ:
+            return self._load_gptq()
+        elif self.model_format == ModelFormat.AWQ:
+            return self._load_awq()
+        else:
+            return self._load_huggingface()
 
     def _load_huggingface(self) -> Tuple[Any, Any, ModelInfo]:
         """Load a HuggingFace Transformers model."""
@@ -228,6 +233,81 @@ class ModelLoader:
 
         return llm, None, model_info
 
+    def _load_gptq(self) -> Tuple[Any, Any, ModelInfo]:
+        """Load a GPTQ model via auto-gptq."""
+        import torch
+        from transformers import AutoTokenizer, AutoConfig
+
+        tokenizer = AutoTokenizer.from_pretrained(self.model_path, trust_remote_code=True)
+        if tokenizer.pad_token is None:
+            tokenizer.pad_token = tokenizer.eos_token
+
+        config = AutoConfig.from_pretrained(self.model_path, trust_remote_code=True)
+
+        try:
+            from auto_gptq import AutoGPTQForCausalLM
+            model = AutoGPTQForCausalLM.from_quantized(
+                self.model_path,
+                device=f"cuda:{self.gpu_device}",
+                trust_remote_code=True,
+                use_safetensors=True,
+            )
+        except ImportError:
+            from transformers import AutoModelForCausalLM
+            model = AutoModelForCausalLM.from_pretrained(
+                self.model_path,
+                device_map="auto",
+                trust_remote_code=True,
+            )
+        model.eval()
+
+        param_count = sum(p.numel() for p in model.parameters())
+        model_info = ModelInfo(
+            name=self.model_path,
+            format=ModelFormat.GPTQ,
+            parameters_billion=round(param_count / 1e9, 2),
+            quantization="GPTQ",
+            dtype="int4-gptq",
+            context_length=getattr(config, "max_position_embeddings", self.context_length),
+            vocab_size=getattr(config, "vocab_size", None),
+            architecture=config.architectures[0] if hasattr(config, "architectures") and config.architectures else None,
+        )
+
+        self._model = model
+        self._tokenizer = tokenizer
+        return model, tokenizer, model_info
+
+    def _load_awq(self) -> Tuple[Any, Any, ModelInfo]:
+        """Load an AWQ model."""
+        import torch
+        from transformers import AutoTokenizer, AutoConfig, AutoModelForCausalLM
+
+        tokenizer = AutoTokenizer.from_pretrained(self.model_path, trust_remote_code=True)
+        if tokenizer.pad_token is None:
+            tokenizer.pad_token = tokenizer.eos_token
+
+        config = AutoConfig.from_pretrained(self.model_path, trust_remote_code=True)
+        model = AutoModelForCausalLM.from_pretrained(
+            self.model_path,
+            device_map="auto",
+            trust_remote_code=True,
+        )
+        model.eval()
+
+        param_count = sum(p.numel() for p in model.parameters())
+        model_info = ModelInfo(
+            name=self.model_path,
+            format=ModelFormat.AWQ,
+            parameters_billion=round(param_count / 1e9, 2),
+            quantization="AWQ",
+            dtype="int4-awq",
+            context_length=getattr(config, "max_position_embeddings", self.context_length),
+            vocab_size=getattr(config, "vocab_size", None),
+        )
+
+        self._model = model
+        self._tokenizer = tokenizer
+        return model, tokenizer, model_info
 
     def unload(self) -> None:
         """Unload model and free GPU memory."""
