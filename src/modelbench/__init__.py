@@ -15,7 +15,7 @@ Usage:
     >>> ReportGenerator(results).to_html("report.html")
 """
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 __author__ = "Jayant Sharma"
 __email__ = "jayant.sharma2023@vitstudent.ac.in"
 __url__ = "https://github.com/jayantzexovo/ModelBench"
@@ -30,4 +30,5 @@ from modelbench.models import (
     RunResult,
     ThroughputStats,
 )
+from modelbench.profiler import GPUProfiler
 from modelbench.loader import ModelLoader
