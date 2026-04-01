@@ -337,6 +337,123 @@ class GPUProfiler:
             for s in snapshots
         ]
 
+    def get_gpu_info(self) -> Dict[str, Any]:
+        """Get static GPU information."""
+        info: Dict[str, Any] = {
+            "device_index": self.device_index,
+            "name": "Unknown",
+            "total_vram_mb": 0,
+            "driver_version": "Unknown",
+            "cuda_version": "Unknown",
+            "compute_capability": "Unknown",
+        }
+
+        try:
+            import torch
+            if torch.cuda.is_available():
+                props = torch.cuda.get_device_properties(self.device_index)
+                total_mem_bytes = getattr(props, "total_memory", getattr(props, "total_mem", 0))
+                info["name"] = props.name
+                info["total_vram_mb"] = round(total_mem_bytes / (1024 ** 2), 0)
+                info["compute_capability"] = f"{props.major}.{props.minor}"
+                info["multi_processor_count"] = props.multi_processor_count
+                info["cuda_version"] = torch.version.cuda or "N/A"
+                info["pytorch_version"] = torch.__version__
+        except Exception as e:
+            logger.debug(f"torch GPU info failed: {e}")
+
+        try:
+            import pynvml
+            pynvml.nvmlInit()
+            handle = pynvml.nvmlDeviceGetHandleByIndex(self.device_index)
+            name = pynvml.nvmlDeviceGetName(handle)
+            if isinstance(name, bytes):
+                name = name.decode("utf-8")
+            info["name"] = name
+            info["driver_version"] = pynvml.nvmlSystemGetDriverVersion()
+            if isinstance(info["driver_version"], bytes):
+                info["driver_version"] = info["driver_version"].decode("utf-8")
+
+            mem = pynvml.nvmlDeviceGetMemoryInfo(handle)
+            info["total_vram_mb"] = round(mem.total / (1024 ** 2), 0)
+
+            try:
+                info["pcie_gen"] = pynvml.nvmlDeviceGetCurrPcieLinkGeneration(handle)
+                info["pcie_width"] = pynvml.nvmlDeviceGetCurrPcieLinkWidth(handle)
+            except Exception:
+                pass
+
+            try:
+                info["power_limit_w"] = round(
+                    pynvml.nvmlDeviceGetEnforcedPowerLimit(handle) / 1000.0, 1
+                )
+            except Exception:
+                pass
+
+            pynvml.nvmlShutdown()
+        except Exception as e:
+            logger.debug(f"NVML GPU info failed: {e}")
+
+        return info
+
+    def record_cuda_event(self, name: str) -> Optional[Any]:
+        """Record a named CUDA event for kernel timing."""
+        if not self.enable_cuda_events:
+            return None
+        try:
+            import torch
+            if not torch.cuda.is_available():
+                return None
+            event = torch.cuda.Event(enable_timing=True)
+            event.record()
+            entry = {"name": name, "event": event, "wall_time": time.time()}
+            self._cuda_events.append(entry)
+            return event
+        except Exception as e:
+            logger.debug(f"Failed to record CUDA event: {e}")
+            return None
+
+    def get_cuda_timings(self) -> List[Dict[str, Any]]:
+        """
+        Get timings between consecutive CUDA events.
+        
+        Returns list of dicts with 'from', 'to', 'elapsed_ms' keys.
+        """
+        if len(self._cuda_events) < 2:
+            return []
+
+        try:
+            import torch
+            torch.cuda.synchronize()
+        except Exception:
+            pass
+
+        timings = []
+        for i in range(len(self._cuda_events) - 1):
+            ev_from = self._cuda_events[i]
+            ev_to = self._cuda_events[i + 1]
+            try:
+                elapsed_ms = ev_from["event"].elapsed_time(ev_to["event"])
+                timings.append({
+                    "from": ev_from["name"],
+                    "to": ev_to["name"],
+                    "elapsed_ms": round(elapsed_ms, 3),
+                    "wall_elapsed_ms": round(
+                        (ev_to["wall_time"] - ev_from["wall_time"]) * 1000, 3
+                    ),
+                })
+            except Exception as e:
+                logger.debug(f"Failed to compute CUDA timing: {e}")
+                timings.append({
+                    "from": ev_from["name"],
+                    "to": ev_to["name"],
+                    "elapsed_ms": None,
+                    "wall_elapsed_ms": round(
+                        (ev_to["wall_time"] - ev_from["wall_time"]) * 1000, 3
+                    ),
+                })
+
+        return timings
 
     def __enter__(self) -> "GPUProfiler":
         self.start()
