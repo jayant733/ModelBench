@@ -527,3 +527,87 @@ class BenchmarkRunner:
 
         return result
 
+    def run_batch_benchmark(self, batch_sizes: Optional[List[int]] = None) -> Dict[int, BenchmarkResult]:
+        """
+        Run benchmarks across multiple batch sizes.
+        
+        Args:
+            batch_sizes: List of batch sizes to test (default: config.batch_sizes)
+        
+        Returns:
+            Dict mapping batch_size -> BenchmarkResult
+        """
+        batch_sizes = batch_sizes or self.config.batch_sizes
+        results = {}
+
+        for bs in batch_sizes:
+            logger.info(f"Running batch benchmark with batch_size={bs}")
+            config_copy = self.config.model_copy()
+            config_copy.batch_sizes = [bs]
+
+            runner = BenchmarkRunner(config_copy)
+            try:
+                result = runner.run()
+                if result.throughput:
+                    result.throughput.batch_throughput_tokens_per_sec = (
+                        result.throughput.generation_tokens_per_sec * bs
+                    )
+                results[bs] = result
+            except Exception as e:
+                logger.error(f"Batch benchmark failed for batch_size={bs}: {e}")
+
+        return results
+
+    @staticmethod
+    def compare_results(results: List[BenchmarkResult]) -> Dict[str, Any]:
+        """
+        Compare multiple benchmark results.
+        
+        Returns a comparison dict with normalized scores and rankings.
+        """
+        if not results:
+            return {}
+
+        comparison = {
+            "models": [],
+            "metrics": {
+                "generation_speed": [],
+                "prompt_speed": [],
+                "ttft": [],
+                "peak_vram": [],
+                "p95_latency": [],
+                "p99_latency": [],
+            },
+            "rankings": {},
+        }
+
+        for r in results:
+            model_name = r.model_info.name if r.model_info else "Unknown"
+            comparison["models"].append(model_name)
+
+            gen_speed = r.throughput.generation_tokens_per_sec if r.throughput else 0
+            prompt_speed = r.throughput.prompt_tokens_per_sec if r.throughput else 0
+            ttft = r.throughput.time_to_first_token_ms if r.throughput else 0
+            p95 = r.latency.p95_ms if r.latency else 0
+            p99 = r.latency.p99_ms if r.latency else 0
+
+            comparison["metrics"]["generation_speed"].append(gen_speed)
+            comparison["metrics"]["prompt_speed"].append(prompt_speed)
+            comparison["metrics"]["ttft"].append(ttft)
+            comparison["metrics"]["peak_vram"].append(r.peak_vram_mb)
+            comparison["metrics"]["p95_latency"].append(p95)
+            comparison["metrics"]["p99_latency"].append(p99)
+
+        for metric_name, values in comparison["metrics"].items():
+            indexed = list(enumerate(values))
+            if metric_name in ("ttft", "peak_vram", "p95_latency", "p99_latency"):
+                indexed.sort(key=lambda x: x[1])
+            else:
+                indexed.sort(key=lambda x: x[1], reverse=True)
+
+            ranking = [0] * len(values)
+            for rank, (orig_idx, _) in enumerate(indexed):
+                ranking[orig_idx] = rank + 1
+            comparison["rankings"][metric_name] = ranking
+
+        return comparison
