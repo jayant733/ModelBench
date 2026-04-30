@@ -15,7 +15,7 @@ Usage:
     >>> ReportGenerator(results).to_html("report.html")
 """
 
-__version__ = "0.7.0"
+__version__ = "0.8.0"
 __author__ = "Jayant Sharma"
 __email__ = "jayant.sharma2023@vitstudent.ac.in"
 __url__ = "https://github.com/jayantzexovo/ModelBench"
