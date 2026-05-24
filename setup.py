@@ -7,7 +7,7 @@ long_description = Path("README.md").read_text(encoding="utf-8")
 
 setup(
     name="modelbench",
-    version="0.8.0",
+    version="1.0.0",
     author="Jayant Sharma",
     author_email="jayant.sharma2023@vitstudent.ac.in",
     description="Automated LLM Benchmarking on GPU - Benchmark local models with detailed metrics",
